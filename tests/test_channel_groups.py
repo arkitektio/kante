@@ -156,3 +156,45 @@ def test_broadcast_on_commit_is_dropped_on_rollback() -> None:
             raise _Rollback
 
     assert sent == []
+
+
+# --------------------------------------------------------------------------
+# listen
+# --------------------------------------------------------------------------
+
+
+class _StubConsumer:
+    """Hands `listen` two messages; enough of a consumer for it."""
+
+    channel_layer = object()
+
+    def listen_to_channel(self, *args: object, **kwargs: object) -> object:
+        messages = [{"message": {"create": n}} for n in (1, 2)]
+
+        class _Listening:
+            async def __aenter__(self) -> object:
+                async def each() -> object:
+                    for message in messages:
+                        yield message
+
+                return each()
+
+            async def __aexit__(self, *exc: object) -> None:
+                return None
+
+        return _Listening()
+
+
+@pytest.mark.asyncio
+async def test_each_message_gets_fresh_loaders() -> None:
+    """A websocket context lives for the connection: a memo from one event must not serve the next."""
+    from kante.testing.context import build_ws_context
+
+    context = build_ws_context(consumer=_StubConsumer())  # type: ignore[arg-type]
+    channel = build_channel(CRUDSignal, "fresh_loaders")
+    seen = []
+    async for _ in channel.listen(context, groups=["room"]):
+        seen.append(dict(context._loaders))
+        context._loaders["graph"] = "built for this event"
+
+    assert seen == [{}, {}]

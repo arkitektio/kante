@@ -244,6 +244,10 @@ class Channel(Generic[T]):
 
         ``timeout`` is forwarded to the underlying listener as a per-message wait
         bound (``None`` waits indefinitely).
+
+        Each message gets a fresh ``_loaders`` store: a websocket's context lives
+        as long as its connection, so per-request memos kept there would
+        otherwise serve every later event from data read at the first.
         """
         ws_context = _as_ws_context(context)
         resolved = self._resolve_groups(groups, "listen")
@@ -261,10 +265,13 @@ class Channel(Generic[T]):
             async for message in cm:
                 raw = message.get("message")
                 try:
-                    yield self.model.model_validate(raw)
+                    validated = self.model.model_validate(raw)
                 except ValidationError as e:
                     logger.warning(f"[{self.name}] Invalid message received: {e}")
                     continue  # Optionally re-raise or yield raw here
+                # The event is its own request: what it resolves reads the database anew.
+                ws_context._loaders = {}
+                yield validated
 
 
 def _as_ws_context(context: object) -> WsContext:
